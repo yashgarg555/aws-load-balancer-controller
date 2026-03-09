@@ -67,6 +67,9 @@ type EndpointResolveOptions struct {
 	// By default, no node will be selected.
 	NodeSelector labels.Selector
 
+	// [NodePort Endpoint] if true, only nodes running pods for the service will be included.
+	FilterByPodHosting bool
+
 	// [Pod Endpoint] if pod readinessGates is defined, then pods from unready addresses with any of these readinessGates and containersReady condition will be included as well.
 	// By default, no readinessGate is specified.
 	PodReadinessGates []corev1.PodConditionType
@@ -84,6 +87,13 @@ type EndpointResolveOption func(opts *EndpointResolveOptions)
 func WithNodeSelector(nodeSelector labels.Selector) EndpointResolveOption {
 	return func(opts *EndpointResolveOptions) {
 		opts.NodeSelector = nodeSelector
+	}
+}
+
+// WithFilterByPodHosting is an option that enables filtering nodes to only those running pods for the service.
+func WithFilterByPodHosting() EndpointResolveOption {
+	return func(opts *EndpointResolveOptions) {
+		opts.FilterByPodHosting = true
 	}
 }
 

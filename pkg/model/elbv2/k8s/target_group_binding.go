@@ -101,6 +101,10 @@ type TargetGroupBindingSpec struct {
 	// +optional
 	NodeSelector *metav1.LabelSelector `json:"nodeSelector,omitempty"`
 
+	// nodeFilter specifies how nodes are selected as targets for instance-type target groups.
+	// +optional
+	NodeFilter *elbv2api.NodeFilter `json:"nodeFilter,omitempty"`
+
 	// ipAddressType specifies whether the target group is of type IPv4 or IPv6. If unspecified, it will be automatically inferred.
 	// +optional
 	IPAddressType elbv2api.TargetGroupIPAddressType `json:"ipAddressType,omitempty"`

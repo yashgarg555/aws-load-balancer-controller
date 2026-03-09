@@ -350,6 +350,16 @@ spec:
                       type: object
                     type: array
                 type: object
+              nodeFilter:
+                description: |-
+                  nodeFilter specifies how nodes are selected as targets for instance-type target groups.
+                  When set to "pod-hosting", only nodes that are running pods for the referenced service
+                  will be registered as targets, reducing the number of registered targets in large clusters.
+                  Defaults to "all" which registers all matching nodes.
+                enum:
+                - all
+                - pod-hosting
+                type: string
               nodeSelector:
                 description: node selector for instance type target groups to only
                   register certain nodes

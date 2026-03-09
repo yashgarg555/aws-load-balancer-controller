@@ -1728,6 +1728,326 @@ func Test_defaultEndpointResolver_ResolveNodePortEndpoints(t *testing.T) {
 	}
 }
 
+func Test_defaultEndpointResolver_ResolveNodePortEndpoints_FilterByPodHosting(t *testing.T) {
+	testNS := "test-ns"
+	node1 := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "node-1",
+		},
+		Spec: corev1.NodeSpec{
+			ProviderID: "aws:///us-west-2b/i-abcdefg1",
+		},
+		Status: corev1.NodeStatus{
+			Conditions: []corev1.NodeCondition{
+				{Type: corev1.NodeReady, Status: corev1.ConditionTrue},
+			},
+		},
+	}
+	node2 := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "node-2",
+		},
+		Spec: corev1.NodeSpec{
+			ProviderID: "aws:///us-west-2b/i-abcdefg2",
+		},
+		Status: corev1.NodeStatus{
+			Conditions: []corev1.NodeCondition{
+				{Type: corev1.NodeReady, Status: corev1.ConditionTrue},
+			},
+		},
+	}
+	node3 := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "node-3",
+		},
+		Spec: corev1.NodeSpec{
+			ProviderID: "aws:///us-west-2b/i-abcdefg3",
+		},
+		Status: corev1.NodeStatus{
+			Conditions: []corev1.NodeCondition{
+				{Type: corev1.NodeReady, Status: corev1.ConditionTrue},
+			},
+		},
+	}
+	svc1 := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: testNS,
+			Name:      "svc-1",
+		},
+		Spec: corev1.ServiceSpec{
+			Type: corev1.ServiceTypeNodePort,
+			Ports: []corev1.ServicePort{
+				{
+					Name:     "http",
+					Port:     80,
+					NodePort: 18080,
+				},
+			},
+		},
+	}
+
+	type env struct {
+		nodes          []*corev1.Node
+		services       []*corev1.Service
+		endpointSlices []*discovery.EndpointSlice
+		endpoints      []*corev1.Endpoints
+	}
+	type fields struct {
+		failOpenEnabled      bool
+		endpointSliceEnabled bool
+	}
+	type args struct {
+		svcKey types.NamespacedName
+		port   intstr.IntOrString
+		opts   []EndpointResolveOption
+	}
+
+	tests := []struct {
+		name    string
+		env     env
+		fields  fields
+		args    args
+		want    []NodePortEndpoint
+		wantErr error
+	}{
+		{
+			name: "filter by pod hosting with EndpointSlices - only nodes with pods are selected",
+			env: env{
+				nodes:    []*corev1.Node{node1, node2, node3},
+				services: []*corev1.Service{svc1},
+				endpointSlices: []*discovery.EndpointSlice{
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: testNS,
+							Name:      "svc-1-slice",
+							Labels: map[string]string{
+								discovery.LabelServiceName: "svc-1",
+							},
+						},
+						Endpoints: []discovery.Endpoint{
+							{NodeName: awssdk.String("node-1")},
+							{NodeName: awssdk.String("node-3")},
+						},
+					},
+				},
+			},
+			fields: fields{
+				endpointSliceEnabled: true,
+			},
+			args: args{
+				svcKey: k8s.NamespacedName(svc1),
+				port:   intstr.FromString("http"),
+				opts:   []EndpointResolveOption{WithNodeSelector(labels.Everything()), WithFilterByPodHosting()},
+			},
+			want: []NodePortEndpoint{
+				{InstanceID: "i-abcdefg1", Port: 18080, Node: node1},
+				{InstanceID: "i-abcdefg3", Port: 18080, Node: node3},
+			},
+		},
+		{
+			name: "filter by pod hosting with Endpoints - only nodes with pods are selected",
+			env: env{
+				nodes:    []*corev1.Node{node1, node2, node3},
+				services: []*corev1.Service{svc1},
+				endpoints: []*corev1.Endpoints{
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: testNS,
+							Name:      "svc-1",
+						},
+						Subsets: []corev1.EndpointSubset{
+							{
+								Addresses: []corev1.EndpointAddress{
+									{IP: "10.0.0.1", NodeName: awssdk.String("node-2")},
+								},
+							},
+						},
+					},
+				},
+			},
+			fields: fields{
+				endpointSliceEnabled: false,
+			},
+			args: args{
+				svcKey: k8s.NamespacedName(svc1),
+				port:   intstr.FromString("http"),
+				opts:   []EndpointResolveOption{WithNodeSelector(labels.Everything()), WithFilterByPodHosting()},
+			},
+			want: []NodePortEndpoint{
+				{InstanceID: "i-abcdefg2", Port: 18080, Node: node2},
+			},
+		},
+		{
+			name: "filter by pod hosting returns empty when no endpoints exist",
+			env: env{
+				nodes:    []*corev1.Node{node1, node2, node3},
+				services: []*corev1.Service{svc1},
+			},
+			fields: fields{
+				endpointSliceEnabled: true,
+			},
+			args: args{
+				svcKey: k8s.NamespacedName(svc1),
+				port:   intstr.FromString("http"),
+				opts:   []EndpointResolveOption{WithNodeSelector(labels.Everything()), WithFilterByPodHosting()},
+			},
+			want: nil,
+		},
+		{
+			name: "without filter by pod hosting - all nodes are selected",
+			env: env{
+				nodes:    []*corev1.Node{node1, node2, node3},
+				services: []*corev1.Service{svc1},
+				endpointSlices: []*discovery.EndpointSlice{
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: testNS,
+							Name:      "svc-1-slice",
+							Labels: map[string]string{
+								discovery.LabelServiceName: "svc-1",
+							},
+						},
+						Endpoints: []discovery.Endpoint{
+							{NodeName: awssdk.String("node-1")},
+						},
+					},
+				},
+			},
+			fields: fields{
+				endpointSliceEnabled: true,
+			},
+			args: args{
+				svcKey: k8s.NamespacedName(svc1),
+				port:   intstr.FromString("http"),
+				opts:   []EndpointResolveOption{WithNodeSelector(labels.Everything())},
+			},
+			want: []NodePortEndpoint{
+				{InstanceID: "i-abcdefg1", Port: 18080, Node: node1},
+				{InstanceID: "i-abcdefg2", Port: 18080, Node: node2},
+				{InstanceID: "i-abcdefg3", Port: 18080, Node: node3},
+			},
+		},
+		{
+			name: "filter by pod hosting with Endpoints - includes NotReadyAddresses nodes",
+			env: env{
+				nodes:    []*corev1.Node{node1, node2, node3},
+				services: []*corev1.Service{svc1},
+				endpoints: []*corev1.Endpoints{
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: testNS,
+							Name:      "svc-1",
+						},
+						Subsets: []corev1.EndpointSubset{
+							{
+								Addresses: []corev1.EndpointAddress{
+									{IP: "10.0.0.1", NodeName: awssdk.String("node-1")},
+								},
+								NotReadyAddresses: []corev1.EndpointAddress{
+									{IP: "10.0.0.3", NodeName: awssdk.String("node-3")},
+								},
+							},
+						},
+					},
+				},
+			},
+			fields: fields{
+				endpointSliceEnabled: false,
+			},
+			args: args{
+				svcKey: k8s.NamespacedName(svc1),
+				port:   intstr.FromString("http"),
+				opts:   []EndpointResolveOption{WithNodeSelector(labels.Everything()), WithFilterByPodHosting()},
+			},
+			want: []NodePortEndpoint{
+				{InstanceID: "i-abcdefg1", Port: 18080, Node: node1},
+				{InstanceID: "i-abcdefg3", Port: 18080, Node: node3},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			k8sSchema := runtime.NewScheme()
+			clientgoscheme.AddToScheme(k8sSchema)
+			discovery.AddToScheme(k8sSchema)
+			k8sClient := testclient.NewClientBuilder().WithScheme(k8sSchema).Build()
+			for _, node := range tt.env.nodes {
+				assert.NoError(t, k8sClient.Create(ctx, node.DeepCopy()))
+			}
+			for _, svc := range tt.env.services {
+				assert.NoError(t, k8sClient.Create(ctx, svc.DeepCopy()))
+			}
+			for _, eps := range tt.env.endpointSlices {
+				assert.NoError(t, k8sClient.Create(ctx, eps.DeepCopy()))
+			}
+			for _, ep := range tt.env.endpoints {
+				assert.NoError(t, k8sClient.Create(ctx, ep.DeepCopy()))
+			}
+
+			r := &defaultEndpointResolver{
+				k8sClient:            k8sClient,
+				failOpenEnabled:      tt.fields.failOpenEnabled,
+				endpointSliceEnabled: tt.fields.endpointSliceEnabled,
+				logger:               ctrl.Log,
+			}
+
+			got, err := r.ResolveNodePortEndpoints(ctx, tt.args.svcKey, tt.args.port, tt.args.opts...)
+			if tt.wantErr != nil {
+				assert.EqualError(t, err, tt.wantErr.Error())
+			} else {
+				assert.NoError(t, err)
+				opt := cmp.Options{
+					equality.IgnoreFakeClientPopulatedFields(),
+					cmpopts.SortSlices(func(lhs NodePortEndpoint, rhs NodePortEndpoint) bool {
+						return lhs.InstanceID < rhs.InstanceID
+					}),
+				}
+				assert.True(t, cmp.Equal(tt.want, got, opt),
+					"diff: %v", cmp.Diff(tt.want, got, opt))
+			}
+		})
+	}
+}
+
+func Test_filterNodesByNames(t *testing.T) {
+	node1 := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}}
+	node2 := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-2"}}
+	node3 := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-3"}}
+
+	tests := []struct {
+		name      string
+		nodes     []*corev1.Node
+		nodeNames map[string]bool
+		want      []*corev1.Node
+	}{
+		{
+			name:      "filter to subset",
+			nodes:     []*corev1.Node{node1, node2, node3},
+			nodeNames: map[string]bool{"node-1": true, "node-3": true},
+			want:      []*corev1.Node{node1, node3},
+		},
+		{
+			name:      "empty node names yields nil",
+			nodes:     []*corev1.Node{node1, node2},
+			nodeNames: map[string]bool{},
+			want:      nil,
+		},
+		{
+			name:      "all nodes match",
+			nodes:     []*corev1.Node{node1, node2},
+			nodeNames: map[string]bool{"node-1": true, "node-2": true},
+			want:      []*corev1.Node{node1, node2},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := filterNodesByNames(tt.nodes, tt.nodeNames)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func Test_defaultEndpointResolver_computeServiceEndpointsData(t *testing.T) {
 	type env struct {
 		endpoints      []*corev1.Endpoints

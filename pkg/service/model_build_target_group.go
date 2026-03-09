@@ -566,6 +566,10 @@ func (t *defaultModelBuildTask) buildTargetGroupBindingSpec(ctx context.Context,
 	if err != nil {
 		return elbv2modelk8s.TargetGroupBindingResourceSpec{}, err
 	}
+	nodeFilter, err := t.buildTargetGroupBindingNodeFilter(ctx, baseSvcAnnotations, targetGroup.Spec.TargetType)
+	if err != nil {
+		return elbv2modelk8s.TargetGroupBindingResourceSpec{}, err
+	}
 	targetPort := port.TargetPort
 	targetType := elbv2api.TargetType(targetGroup.Spec.TargetType)
 	if targetType == elbv2api.TargetTypeInstance {
@@ -601,6 +605,7 @@ func (t *defaultModelBuildTask) buildTargetGroupBindingSpec(ctx context.Context,
 				},
 				Networking:              tgbNetworking,
 				NodeSelector:            nodeSelector,
+				NodeFilter:              nodeFilter,
 				IPAddressType:           elbv2api.TargetGroupIPAddressType(targetGroup.Spec.IPAddressType),
 				VpcID:                   t.vpcID,
 				MultiClusterTargetGroup: multiTg,
@@ -856,6 +861,24 @@ func (t *defaultModelBuildTask) buildTargetGroupBindingNodeSelector(_ context.Co
 	return &metav1.LabelSelector{
 		MatchLabels: targetNodeLabels,
 	}, nil
+}
+
+func (t *defaultModelBuildTask) buildTargetGroupBindingNodeFilter(_ context.Context, baseSvcAnnotations map[string]string, targetType elbv2model.TargetType) (*elbv2api.NodeFilter, error) {
+	if targetType != elbv2model.TargetTypeInstance {
+		return nil, nil
+	}
+	var rawFilter string
+	exists := t.annotationParser.ParseStringAnnotation(annotations.SvcLBSuffixTargetNodeFilter, &rawFilter, baseSvcAnnotations)
+	if !exists || rawFilter == "" {
+		return nil, nil
+	}
+	filter := elbv2api.NodeFilter(rawFilter)
+	switch filter {
+	case elbv2api.NodeFilterAll, elbv2api.NodeFilterPodHosting:
+		return &filter, nil
+	default:
+		return nil, errors.Errorf("invalid value %q for annotation %s, must be 'all' or 'pod-hosting'", rawFilter, annotations.SvcLBSuffixTargetNodeFilter)
+	}
 }
 
 func (t *defaultModelBuildTask) buildHealthCheckSourceCIDRs(trafficSource, subnetCIDRs []string, tgPort, hcPort intstr.IntOrString,
