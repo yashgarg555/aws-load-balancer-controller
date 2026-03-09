@@ -38,6 +38,18 @@ const (
 // TargetGroupIPAddressType is the IP Address type of your ELBV2 TargetGroup.
 type TargetGroupIPAddressType string
 
+// +kubebuilder:validation:Enum=all;pod-hosting
+// NodeFilter specifies how nodes are selected as targets for instance-type target groups.
+//
+// * with `all`, all matching nodes are registered as targets (default behavior).
+// * with `pod-hosting`, only nodes running pods for the referenced service are registered as targets.
+type NodeFilter string
+
+const (
+	NodeFilterAll        NodeFilter = "all"
+	NodeFilterPodHosting NodeFilter = "pod-hosting"
+)
+
 const (
 	TargetGroupIPAddressTypeIPv4 TargetGroupIPAddressType = "ipv4"
 	TargetGroupIPAddressTypeIPv6 TargetGroupIPAddressType = "ipv6"
@@ -155,6 +167,13 @@ type TargetGroupBindingSpec struct {
 	// node selector for instance type target groups to only register certain nodes
 	// +optional
 	NodeSelector *metav1.LabelSelector `json:"nodeSelector,omitempty"`
+
+	// nodeFilter specifies how nodes are selected as targets for instance-type target groups.
+	// When set to "pod-hosting", only nodes that are running pods for the referenced service
+	// will be registered as targets, reducing the number of registered targets in large clusters.
+	// Defaults to "all" which registers all matching nodes.
+	// +optional
+	NodeFilter *NodeFilter `json:"nodeFilter,omitempty"`
 
 	// ipAddressType specifies whether the target group is of type IPv4 or IPv6. If unspecified, it will be automatically inferred.
 	// +optional

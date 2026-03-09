@@ -218,6 +218,7 @@ func buildK8sTargetGroupBindingSpec(ctx context.Context, resTGB *elbv2modelk8s.T
 		k8sTGBSpec.Networking = &k8sTGBNetworking
 	}
 	k8sTGBSpec.NodeSelector = resTGB.Spec.Template.Spec.NodeSelector
+	k8sTGBSpec.NodeFilter = resTGB.Spec.Template.Spec.NodeFilter
 	k8sTGBSpec.IPAddressType = &resTGB.Spec.Template.Spec.IPAddressType
 	k8sTGBSpec.VpcID = resTGB.Spec.Template.Spec.VpcID
 	k8sTGBSpec.MultiClusterTargetGroup = resTGB.Spec.Template.Spec.MultiClusterTargetGroup

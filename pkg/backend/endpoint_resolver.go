@@ -100,6 +100,14 @@ func (r *defaultEndpointResolver) ResolveNodePortEndpoints(ctx context.Context, 
 		}
 	}
 
+	if resolveOpts.FilterByPodHosting {
+		podHostingNodes, err := r.findPodHostingNodeNames(ctx, svcKey)
+		if err != nil {
+			return nil, err
+		}
+		candidateNodes = filterNodesByNames(candidateNodes, podHostingNodes)
+	}
+
 	targetNodes := filterNodesByReadyConditionStatus(candidateNodes, corev1.ConditionTrue)
 	if r.failOpenEnabled && len(targetNodes) == 0 {
 		targetNodes = filterNodesByReadyConditionStatus(candidateNodes, corev1.ConditionUnknown)
@@ -114,6 +122,46 @@ func (r *defaultEndpointResolver) ResolveNodePortEndpoints(ctx context.Context, 
 		endpoints = append(endpoints, buildNodePortEndpoint(node, instanceID, svcNodePort))
 	}
 	return endpoints, nil
+}
+
+func (r *defaultEndpointResolver) findPodHostingNodeNames(ctx context.Context, svcKey types.NamespacedName) (map[string]bool, error) {
+	nodeNames := make(map[string]bool)
+	if r.endpointSliceEnabled {
+		epSliceList := &discovery.EndpointSliceList{}
+		if err := r.k8sClient.List(ctx, epSliceList,
+			client.InNamespace(svcKey.Namespace),
+			client.MatchingLabels{discovery.LabelServiceName: svcKey.Name}); err != nil {
+			return nil, err
+		}
+		for _, epSlice := range epSliceList.Items {
+			for _, ep := range epSlice.Endpoints {
+				if ep.NodeName != nil && *ep.NodeName != "" {
+					nodeNames[*ep.NodeName] = true
+				}
+			}
+		}
+	} else {
+		eps := &corev1.Endpoints{}
+		if err := r.k8sClient.Get(ctx, svcKey, eps); err != nil {
+			if apierrors.IsNotFound(err) {
+				return nodeNames, nil
+			}
+			return nil, err
+		}
+		for _, subset := range eps.Subsets {
+			for _, addr := range subset.Addresses {
+				if addr.NodeName != nil && *addr.NodeName != "" {
+					nodeNames[*addr.NodeName] = true
+				}
+			}
+			for _, addr := range subset.NotReadyAddresses {
+				if addr.NodeName != nil && *addr.NodeName != "" {
+					nodeNames[*addr.NodeName] = true
+				}
+			}
+		}
+	}
+	return nodeNames, nil
 }
 
 func (r *defaultEndpointResolver) computeServiceEndpointsData(ctx context.Context, svcKey types.NamespacedName) ([]EndpointsData, error) {
@@ -233,6 +281,16 @@ func (r *defaultEndpointResolver) findServiceAndServicePort(ctx context.Context,
 	}
 
 	return svc, svcPort, nil
+}
+
+func filterNodesByNames(nodes []*corev1.Node, nodeNames map[string]bool) []*corev1.Node {
+	var filtered []*corev1.Node
+	for _, node := range nodes {
+		if nodeNames[node.Name] {
+			filtered = append(filtered, node)
+		}
+	}
+	return filtered
 }
 
 // filterNodesByReadyConditionStatus will filter out nodes that matches specified ready condition status

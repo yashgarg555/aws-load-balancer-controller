@@ -45,14 +45,18 @@ func (t *defaultModelBuildTask) buildTargetGroup(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
+	nodeFilter, err := t.buildTargetGroupBindingNodeFilter(ctx, ing, svc, tgSpec.TargetType)
+	if err != nil {
+		return nil, err
+	}
 	tg := elbv2model.NewTargetGroup(t.stack, tgResID, tgSpec)
 	t.tgByResID[tgResID] = tg
-	_, err = t.buildTargetGroupBinding(ctx, tg, svc, port, svcPort, nodeSelector, ing)
+	_, err = t.buildTargetGroupBinding(ctx, tg, svc, port, svcPort, nodeSelector, nodeFilter, ing)
 	return tg, err
 }
 
-func (t *defaultModelBuildTask) buildTargetGroupBinding(ctx context.Context, tg *elbv2model.TargetGroup, svc *corev1.Service, port intstr.IntOrString, svcPort corev1.ServicePort, nodeSelector *metav1.LabelSelector, ing ClassifiedIngress) (*elbv2modelk8s.TargetGroupBindingResource, error) {
-	tgbSpec, err := t.buildTargetGroupBindingSpec(ctx, tg, svc, port, svcPort, nodeSelector, ing)
+func (t *defaultModelBuildTask) buildTargetGroupBinding(ctx context.Context, tg *elbv2model.TargetGroup, svc *corev1.Service, port intstr.IntOrString, svcPort corev1.ServicePort, nodeSelector *metav1.LabelSelector, nodeFilter *elbv2api.NodeFilter, ing ClassifiedIngress) (*elbv2modelk8s.TargetGroupBindingResource, error) {
+	tgbSpec, err := t.buildTargetGroupBindingSpec(ctx, tg, svc, port, svcPort, nodeSelector, nodeFilter, ing)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +64,7 @@ func (t *defaultModelBuildTask) buildTargetGroupBinding(ctx context.Context, tg 
 	return tgb, nil
 }
 
-func (t *defaultModelBuildTask) buildTargetGroupBindingSpec(ctx context.Context, tg *elbv2model.TargetGroup, svc *corev1.Service, port intstr.IntOrString, svcPort corev1.ServicePort, nodeSelector *metav1.LabelSelector, ing ClassifiedIngress) (elbv2modelk8s.TargetGroupBindingResourceSpec, error) {
+func (t *defaultModelBuildTask) buildTargetGroupBindingSpec(ctx context.Context, tg *elbv2model.TargetGroup, svc *corev1.Service, port intstr.IntOrString, svcPort corev1.ServicePort, nodeSelector *metav1.LabelSelector, nodeFilter *elbv2api.NodeFilter, ing ClassifiedIngress) (elbv2modelk8s.TargetGroupBindingResourceSpec, error) {
 	targetType := elbv2api.TargetType(tg.Spec.TargetType)
 	targetPort := svcPort.TargetPort
 	if targetType == elbv2api.TargetTypeInstance {
@@ -88,6 +92,7 @@ func (t *defaultModelBuildTask) buildTargetGroupBindingSpec(ctx context.Context,
 				},
 				Networking:              tgbNetworking,
 				NodeSelector:            nodeSelector,
+				NodeFilter:              nodeFilter,
 				IPAddressType:           elbv2api.TargetGroupIPAddressType(tg.Spec.IPAddressType),
 				VpcID:                   t.vpcID,
 				MultiClusterTargetGroup: multiTg,
@@ -536,6 +541,26 @@ func (t *defaultModelBuildTask) buildTargetGroupBindingNodeSelector(_ context.Co
 	return &metav1.LabelSelector{
 		MatchLabels: targetNodeLabels,
 	}, nil
+}
+
+func (t *defaultModelBuildTask) buildTargetGroupBindingNodeFilter(_ context.Context, ing ClassifiedIngress, svc *corev1.Service, targetType elbv2model.TargetType) (*elbv2api.NodeFilter, error) {
+	if targetType != elbv2model.TargetTypeInstance {
+		return nil, nil
+	}
+	var rawFilter string
+	svcAndIngAnnotations := algorithm.MergeStringMap(svc.Annotations, ing.Ing.Annotations)
+
+	exists := t.annotationParser.ParseStringAnnotation(annotations.IngressSuffixTargetNodeFilter, &rawFilter, svcAndIngAnnotations)
+	if !exists || rawFilter == "" {
+		return nil, nil
+	}
+	filter := elbv2api.NodeFilter(rawFilter)
+	switch filter {
+	case elbv2api.NodeFilterAll, elbv2api.NodeFilterPodHosting:
+		return &filter, nil
+	default:
+		return nil, errors.Errorf("invalid value %q for annotation %s, must be 'all' or 'pod-hosting'", rawFilter, annotations.IngressSuffixTargetNodeFilter)
+	}
 }
 
 func (t *defaultModelBuildTask) buildTargetGroupBindingMultiClusterFlag(ing ClassifiedIngress, svc *corev1.Service) (bool, error) {

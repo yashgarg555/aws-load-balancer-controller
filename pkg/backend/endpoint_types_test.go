@@ -45,6 +45,17 @@ func TestEndpointResolveOptions_ApplyOptions(t *testing.T) {
 				PodReadinessGates: []corev1.PodConditionType{"target-health.ingress.k8s.aws/some-tgb"},
 			},
 		},
+		{
+			name: "set filterByPodHosting",
+			opts: []EndpointResolveOption{
+				WithNodeSelector(labels.Everything()),
+				WithFilterByPodHosting(),
+			},
+			want: EndpointResolveOptions{
+				NodeSelector:       labels.Everything(),
+				FilterByPodHosting: true,
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

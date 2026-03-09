@@ -313,6 +313,9 @@ func (m *defaultResourceManager) reconcileWithInstanceTargetType(ctx context.Con
 
 	oldCheckPoint := GetTGBReconcileCheckpoint(tgb)
 	resolveOpts := []backend.EndpointResolveOption{backend.WithNodeSelector(nodeSelector)}
+	if tgb.Spec.NodeFilter != nil && *tgb.Spec.NodeFilter == elbv2api.NodeFilterPodHosting {
+		resolveOpts = append(resolveOpts, backend.WithFilterByPodHosting())
+	}
 	endpoints, err := m.endpointResolver.ResolveNodePortEndpoints(ctx, svcKey, tgb.Spec.ServiceRef.Port, resolveOpts...)
 	if err != nil {
 		if errors.Is(err, backend.ErrNotFound) {
